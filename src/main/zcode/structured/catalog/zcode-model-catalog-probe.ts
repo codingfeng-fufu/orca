@@ -70,23 +70,24 @@ export function createZcodeModelCatalogProbe(
       ZCODE_STORAGE_DIR: scratchStorageDir,
       ZCODE_SESSION_DB_PATH: join(scratchStorageDir, 'db.sqlite')
     }
-    const connection = createZcodeAppServerConnection(
-      {
-        command,
-        args,
-        envToDelete,
-        cwd: workspacePath,
-        env
-      },
-      {
-        onRequest: (method, params, id) => {
-          answerRequest(connection, method, params, id)
-        }
-      },
-      { lifetime: 'one-shot' }
-    )
-
+    let server: ReturnType<typeof createZcodeAppServerConnection> | undefined
     try {
+      const connection = createZcodeAppServerConnection(
+        {
+          command,
+          args,
+          envToDelete,
+          cwd: workspacePath,
+          env
+        },
+        {
+          onRequest: (method, params, id) => {
+            answerRequest(connection, method, params, id)
+          }
+        },
+        { lifetime: 'one-shot' }
+      )
+      server = connection
       await connection.spawned
       await account?.push(connection, options?.signal)
 
@@ -110,8 +111,11 @@ export function createZcodeModelCatalogProbe(
         origin: 'probe'
       }
     } finally {
-      await closeDisposableZcodeServer(connection)
-      await rm(scratchStorageDir, { recursive: true, force: true }).catch(() => {})
+      if (server) {
+        await closeDisposableZcodeServer(server)
+      }
+      // On Windows a database handle can briefly outlive the server.
+      await rm(scratchStorageDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
     }
   }
 }
